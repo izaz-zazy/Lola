@@ -578,6 +578,8 @@ function useParallaxScroll() {
 
 function useRomanticMusic() {
   const [isPlaying, setIsPlaying] = useState(false);
+  const bgAudioRef = useRef(null);
+  const usingFileRef = useRef(true);
   const audioCtxRef = useRef(null);
   const masterGainRef = useRef(null);
   const delayNodeRef = useRef(null);
@@ -591,6 +593,37 @@ function useRomanticMusic() {
     { pad: [116.54, 174.61, 220.0, 293.66], melody: [466.16, 440.0, 349.23, 440.0] },
     { pad: [130.81, 196.0, 261.63, 293.66], melody: [523.25, 392.0, 329.63, 392.0] },
   ];
+
+  // Prepare HTML5 background audio pointing to ./west%20life.mp3 (or ./bg-music.mp3)
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const audio = new Audio();
+    audio.loop = true;
+    audio.preload = 'auto';
+    audio.volume = 0.36;
+    audio.playsInline = true;
+
+    const src1 = document.createElement('source');
+    src1.src = './west%20life.mp3';
+    src1.type = 'audio/mpeg';
+    const src2 = document.createElement('source');
+    src2.src = './bg-music.mp3';
+    src2.type = 'audio/mpeg';
+    audio.appendChild(src1);
+    audio.appendChild(src2);
+
+    const handleEndedError = () => {
+      usingFileRef.current = false;
+    };
+    src2.addEventListener('error', handleEndedError);
+    bgAudioRef.current = audio;
+
+    return () => {
+      src2.removeEventListener('error', handleEndedError);
+      audio.pause();
+      audio.src = '';
+    };
+  }, []);
 
   const ensureContext = useCallback(() => {
     if (typeof window === 'undefined') return null;
@@ -711,9 +744,9 @@ function useRomanticMusic() {
     timerRef.current = window.setTimeout(scheduleNextBeat, 980);
   }, [playPianoNote, playWarmPad]);
 
-  const startMusic = useCallback(() => {
+  const startSynthFallback = useCallback(() => {
     const ctx = ensureContext();
-    if (!ctx || isPlayingRef.current) return;
+    if (!ctx) return;
     isPlayingRef.current = true;
     setIsPlaying(true);
 
@@ -727,9 +760,37 @@ function useRomanticMusic() {
     scheduleNextBeat();
   }, [ensureContext, scheduleNextBeat]);
 
+  const startMusic = useCallback(() => {
+    if (isPlayingRef.current) return;
+    const bgAudio = bgAudioRef.current;
+    if (bgAudio && usingFileRef.current) {
+      bgAudio.volume = 0.36;
+      const playPromise = bgAudio.play();
+      if (playPromise && typeof playPromise.then === 'function') {
+        playPromise
+          .then(() => {
+            isPlayingRef.current = true;
+            setIsPlaying(true);
+          })
+          .catch(() => {
+            usingFileRef.current = false;
+            startSynthFallback();
+          });
+        return;
+      }
+      isPlayingRef.current = true;
+      setIsPlaying(true);
+      return;
+    }
+    startSynthFallback();
+  }, [startSynthFallback]);
+
   const stopMusic = useCallback(() => {
     isPlayingRef.current = false;
     setIsPlaying(false);
+    if (bgAudioRef.current) {
+      bgAudioRef.current.pause();
+    }
     if (timerRef.current) {
       window.clearTimeout(timerRef.current);
       timerRef.current = null;
